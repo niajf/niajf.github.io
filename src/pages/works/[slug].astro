@@ -82,6 +82,16 @@ const pad = (n) => String(n).padStart(2, "0");
       <h2>概要</h2>
       <p><RichText text={work.description} /></p>
       {
+        work.figure && (
+          <figure class="figure overview-figure">
+            <img src={base + work.figure.src} alt={work.figure.alt ?? work.title} loading="lazy" />
+            {work.figure.caption && (
+              <figcaption><RichText text={work.figure.caption} /></figcaption>
+            )}
+          </figure>
+        )
+      }
+      {
         (period.length > 0 || work.stack) && (
           <dl class="kv spec">
             {period.length > 0 && (
@@ -250,6 +260,33 @@ const pad = (n) => String(n).padStart(2, "0");
       )
     }
 
+    {
+      work.credits && (
+        <section class="section">
+          <h2>使用素材</h2>
+          <ul class="credits">
+            {work.credits.map((c) => (
+              <li>
+                <a href={c.url} target="_blank" rel="noopener">{c.name}</a>
+                {c.author && <span> by {c.author}</span>}
+                {c.license && (
+                  <span>
+                    {" — "}
+                    {c.licenseUrl ? (
+                      <a href={c.licenseUrl} target="_blank" rel="noopener">{c.license}</a>
+                    ) : (
+                      c.license
+                    )}
+                  </span>
+                )}
+                {c.note && <span class="credit-note">（<RichText text={c.note} />）</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )
+    }
+
     <a class="back back-bottom" href={`${base}/`}>← Works に戻る</a>
   </main>
 </Base>
@@ -396,6 +433,33 @@ const pad = (n) => String(n).padStart(2, "0");
   .figure img {
     width: 100%;
     display: block;
+  }
+  .figure figcaption {
+    padding: 12px 16px;
+    font-size: 13px;
+    color: var(--text-dim);
+    background: var(--card);
+    border-top: 1px solid var(--border);
+  }
+  /* 「概要」内の図は、下に続くスペック表との間隔をあける */
+  .overview-figure {
+    margin-bottom: 20px;
+  }
+
+  /* 使用素材のクレジット */
+  .credits {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 14px;
+    color: var(--text-dim);
+  }
+  .credits a {
+    color: var(--accent);
+  }
+  .credits a:hover {
+    text-decoration: underline;
   }
 
   .table-wrap {

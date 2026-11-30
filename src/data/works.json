@@ -330,6 +330,191 @@
     "year": 2026
   },
   {
+    "slug": "3dgs_palette_recolor",
+    "title": "3DGS Palette Recolor",
+    "tagline": "Python / scikit-learn 3D Gaussian Splatting 再配色ツール",
+    "description": "3D Gaussian Splatting（3DGS）のシーンを、参照画像（ゲームアセットのプレビュー画像など）から抽出したカラーパレットで再配色する Python 製の CLI ツールです。K-means によるパレット抽出・CIE Lab 色空間での色みの比較・近傍ガウシアンの重み付き多数決を組み合わせ、実写ベースの 3DGS を、元の陰影を保ったままアセットの配色に寄せることを目指しました。",
+    "figure": {
+      "src": "/works/3dgs_palette_recolor_comparison.png",
+      "alt": "参照アセットから抽出したパレットと、元の 3DGS・単純な置き換え・本手法による再配色の比較",
+      "caption": "上段: 参照画像と、そこから抽出した 10 色のパレット。下段: 左から元の 3DGS、ガウシアンごとに RGB で最も近いパレット色へ置き換えた場合、本手法。1 点ずつ置き換えると葉の多くが茶色になりますが、本手法では葉は緑・幹は茶色に分かれ、元の陰影も残ります。\n※ 基本色（SH の DC 成分）のみを使い、ガウシアンを不透明度付きの円として重ねた簡易描画です。"
+    },
+    "thumbnail": "/works/3dgs_palette_recolor.png",
+    "tags": ["Python", "3D Gaussian Splatting"],
+    "period": "2026年11月",
+    "stack": [
+      { "label": "Language", "value": "Python 3.14" },
+      { "label": "Numerical", "value": "NumPy" },
+      { "label": "Clustering / 近傍探索", "value": "scikit-learn（`KMeans`, `NearestNeighbors`）" },
+      { "label": "Color Space", "value": "scikit-image（sRGB ⇔ CIE Lab 変換）" },
+      { "label": "Image", "value": "Pillow, OpenCV" },
+      { "label": "3DGS I/O", "value": "plyfile" },
+      { "label": "CLI", "value": "click" },
+      { "label": "Package Manager", "value": "uv" }
+    ],
+    "algorithms": {
+      "note": "計算量はガウシアン N 個、パレット P 色、近傍 k 個として表記",
+      "rows": [
+        { "feature": "パレット抽出", "method": "不透明な画素の重複なしの色 + K-means", "complexity": "O(反復回数 × 色数 × P)", "aim": "参照アセットの代表色を P 色に集約。透明な背景の色は除外" },
+        { "feature": "色空間変換", "method": "SH の DC 成分 ⇔ sRGB ⇔ CIE Lab", "complexity": "O(N)", "aim": "明るさ（L*）と色み（a*b*）を分けて扱う" },
+        { "feature": "仮ラベル", "method": "a*b* 平面での最近傍パレット色", "complexity": "O(N·P)", "aim": "明るさに左右されずに色を判定" },
+        { "feature": "近傍探索", "method": "k 近傍探索", "complexity": "平均 O(N log N)", "aim": "位置が近いガウシアン k 個を取得" },
+        { "feature": "ラベル決定", "method": "不透明度 × 彩度で重み付けした多数決", "complexity": "O(N·k·P)", "aim": "半透明な点や色の薄い点は周囲の色に合わせる" },
+        { "feature": "再配色", "method": "元の L* + パレット色の a*b*", "complexity": "O(N)", "aim": "陰影を保ったまま配色だけを変更" },
+        { "feature": "視点依存の色", "method": "高次 SH 係数（`f_rest_*`）を比率倍", "complexity": "O(N)", "aim": "光沢などを残すかどうかを選べる" }
+      ]
+    },
+    "highlights": [
+      {
+        "title": "透明な画素を除いたパレット抽出",
+        "summary": "参照画像の不透明な画素の色だけを集め、K-means で P 色に集約してカラーパレットを作ります。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — extract_colors",
+            "lang": "python",
+            "src": [
+              "img = np.array(Image.open(os.path.join(ref_dir, i)).convert(\"RGBA\"))",
+              "img = cv2.resize(img, (64, 64), interpolation=cv2.INTER_NEAREST)",
+              "color_list = np.unique(img.reshape(-1, 4), axis=0)",
+              "color_list = color_list[color_list[:, 3] > 0]  # 透明な画素を除く"
+            ]
+          }
+        ],
+        "points": [
+          "参照画像は透過 PNG で、画素の大半が透明。`RGB` で読み込むと透明部分に入っている見えない背景色がパレットの候補に混ざるため、`RGBA` で読み込んで alpha = 0 の画素を除外",
+          "縮小に `INTER_NEAREST` を使い、補間によって元の画像にない中間色が生まれないようにしている",
+          "重複を除いた色に対して K-means を行うため、画素数ではなく色の種類で代表色が決まり、面積の小さい部位の色もパレットに残りやすい"
+        ]
+      },
+      {
+        "title": "3DGS の色表現（球面調和関数）と色空間の変換",
+        "summary": "3DGS は色を球面調和関数（SH）の係数で持ちます。視点に依存しない基本色である 0 次の係数 `f_dc` を RGB に戻し、さらに CIE Lab に変換して扱っています。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — SH の DC 成分 ⇔ RGB",
+            "lang": "python",
+            "src": [
+              "SH_C0 = 0.28209479177387814",
+              "",
+              "def f_dc_to_rgb(f_dc):",
+              "    return np.clip(0.5 + SH_C0 * np.asarray(f_dc), 0.0, 1.0)",
+              "",
+              "def rgb_to_f_dc(rgb):",
+              "    return ((np.asarray(rgb, dtype=np.float32) - 0.5) / SH_C0).astype(np.float32)"
+            ]
+          }
+        ],
+        "points": [
+          "`RGB = 0.5 + SH_C0 * f_dc` の関係で、SH の DC 成分と RGB を相互に変換",
+          "PLY の `opacity` はシグモイドをかける前の値なので、`1 / (1 + exp(-opacity))` で 0〜1 の不透明度に戻してから使用",
+          "RGB を CIE Lab に変換し、明るさ（L*）と色み（a*b*）を分けて扱えるようにしている"
+        ]
+      },
+      {
+        "title": "色み（a*b*）だけで比べる仮ラベル",
+        "summary": "各ガウシアンの色を、明るさ（L*）を除いた a*b* 平面で最も近いパレット色に仮ラベル付けします。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — recolor_gaussians",
+            "lang": "python",
+            "src": [
+              "dist = np.linalg.norm(lab[:, None, 1:] - pal_lab[None, :, 1:], axis=2)  # (N, P)",
+              "own_label = dist.argmin(axis=1)"
+            ]
+          }
+        ],
+        "points": [
+          "RGB の距離で比べると明るさの差に引っ張られ、同じ葉の中でも明るい点と暗い点が別の色に割り当てられてしまう",
+          "明るさを除いた a*b* だけで比べることで、周囲 16 点の過半数とラベルが食い違う点の割合が 37.1% → 5.3% に減少",
+          "ブロードキャストで (N, P) の距離行列をまとめて計算し、Python のループを使わない"
+        ]
+      },
+      {
+        "title": "不透明度 × 彩度で重み付けした近傍の多数決",
+        "summary": "3DGS の画面上の色は、多数の半透明なガウシアンの重ね合わせで決まります。そのため 1 つのガウシアンの色は見た目の色と一致せず、点ごとに判定すると緑の葉の中に茶色が混ざります。そこで位置が近い k 個のガウシアンで多数決を取って色を決めています。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — recolor_gaussians",
+            "lang": "python",
+            "src": [
+              "w = opacity * (chroma + 1e-3)",
+              "_, idx = NearestNeighbors(n_neighbors=n_neighbors).fit(xyz).kneighbors(xyz)",
+              "",
+              "votes = np.zeros((data.shape[0], palette.shape[0]))",
+              "for k in range(palette.shape[0]):",
+              "    votes[:, k] = (w[idx] * (own_label[idx] == k)).sum(axis=1)",
+              "max_label = np.argmax(votes, axis=1)"
+            ]
+          }
+        ],
+        "points": [
+          "半透明な点や暗い・色の薄い点ほど票を軽くすることで、色みが当てにならない点は周囲の色に合わせる。`+ 1e-3` は近傍が全て彩度 0 のときに全ての票が 0 になるのを防ぐため",
+          "多数決の後は、ラベルが周囲と食い違う点が 5.3% → 0.8% に減少",
+          "ループはパレットの色数（P 回）だけで、全ガウシアンを NumPy でまとめて計算。163,878 ガウシアンのシーンを PLY の読み書きを含めて約 2 秒で処理（MacBook Air M2 16GB）"
+        ]
+      },
+      {
+        "title": "明るさ（L*）を保った再配色",
+        "summary": "色み（a*b*）だけをパレット色に置き換え、明るさ（L*）は元の値を残すことで、元のシーンの陰影を保ったまま配色を変えています。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — recolor_gaussians",
+            "lang": "python",
+            "src": [
+              "new_lab = pal_lab[max_label].copy()",
+              "new_lab[:, 0] = (",
+              "    keep_lightness * lab[:, 0] + (1 - keep_lightness) * pal_lab[max_label, 0]",
+              ")",
+              "new_f_dc = rgb_to_f_dc(color.lab2rgb(new_lab))"
+            ]
+          }
+        ],
+        "points": [
+          "暗いガウシアンは暗いまま正しい色みになるので、明るい別の色が混ざって濁ることがない",
+          "`--keep_lightness` を 0 に近づけるとパレット色そのままの明るさになり、単色に近いのっぺりとした見た目になる"
+        ]
+      },
+      {
+        "title": "視点で変わる色（高次の SH）の扱い",
+        "summary": "高次の SH 係数 `f_rest_*` には、撮影時の光沢・映り込み・光の当たり方が含まれます。これを比率倍することで、視点依存の見え方をどこまで残すかを選べるようにしています。",
+        "code": [
+          {
+            "label": "convert_3dgs_color.py — recolor_gaussians",
+            "lang": "python",
+            "src": [
+              "for name in data.dtype.names:",
+              "    if name.startswith(\"f_rest_\"):",
+              "        data[name] *= sh_rest_ratio"
+            ]
+          }
+        ],
+        "points": [
+          "`--sh_rest_ratio 1.0` で光沢などの見え方を残し、`0.0` でどの角度からも同じパレット色に見えるようにできる"
+        ]
+      }
+    ],
+    "features": [
+      { "label": "パレット抽出", "text": "参照画像の不透明な画素の色を K-means で P 色に集約" },
+      { "label": "色空間変換", "text": "SH の DC 成分 ⇔ sRGB ⇔ CIE Lab の相互変換" },
+      { "label": "仮ラベル", "text": "明るさを除いた a*b* 平面で最も近いパレット色を選択" },
+      { "label": "近傍の多数決", "text": "不透明度 × 彩度で重み付けし、位置の近い k 個のガウシアンで色を決定" },
+      { "label": "明るさの保持", "text": "元の L* を残し、色みだけをパレット色に置き換え（割合は調整可能）" },
+      { "label": "視点依存の色の調整", "text": "高次 SH 係数を 0.0〜1.0 倍して、光沢などの残し具合を調整" },
+      { "label": "CLI", "text": "click によるコマンドラインインターフェース（パレット色数・近傍数・明るさ・光沢の割合を指定可能）" }
+    ],
+    "aiUsage": "コメント・docstring と README の文章で AI（Claude）を使用し、`extract_colors` の透明な画素の除外と `INTER_NEAREST` による縮小は AI のアドバイスを元に実装しています。使用箇所は GitHub の README に明記しており、記載のない関数・処理は自身で実装したものです。",
+    "credits": [
+      { "name": "Money Tree (Pachira)", "author": "Natural Splats", "url": "https://superspl.at/scene/45d3761b", "license": "CC BY 4.0", "licenseUrl": "http://creativecommons.org/licenses/by/4.0/", "note": "3DGS シーン。再配色による改変あり" },
+      { "name": "Mini Forest", "author": "Kenney", "url": "https://www.kenney.nl", "license": "CC0", "licenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/", "note": "参照アセット" },
+      { "name": "Forward Plan (bgm-000050)", "author": "casper.tw", "url": "https://www.casper.tw/free-music/business/#bgm-000050", "license": "ライセンス", "licenseUrl": "https://www.casper.tw/free-music/license/", "note": "紹介動画の BGM" }
+    ],
+    "repo": "https://github.com/niajf/3dgs-palette-recolor",
+    "demo": "",
+    "video": "https://www.youtube.com/embed/NlvWZ6HFSEo",
+    "featured": false,
+    "year": 2026
+  },
+  {
     "slug": "gravity_puzzle",
     "title": "Gravity Puzzle",
     "tagline": "Unity / C# 重力操作パズルゲーム",
