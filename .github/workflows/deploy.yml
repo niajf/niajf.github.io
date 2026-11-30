@@ -1,10 +1,10 @@
 name: Deploy to GitHub Pages
 
-# main をトップ (/)、develop を /develop/ に置き、1 つのサイトとして公開する。
-# どちらのブランチに push しても両方をビルドし直すので、このファイルは main と develop で同じ内容にしておく。
+# main をトップ (/)、develop を /develop/、20261130 を /20261130/ に置き、1 つのサイトとして公開する。
+# どのブランチに push しても全ブランチをビルドし直すので、このファイルは main・develop・20261130 で同じ内容にしておく。
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "20261130"]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,11 @@ jobs:
         with:
           ref: develop
           path: develop
+      # ブランチ名が数字だけなので、YAML で数値として読まれないよう引用符で囲む
+      - uses: actions/checkout@v4
+        with:
+          ref: "20261130"
+          path: b20261130
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,6 +40,7 @@ jobs:
           cache-dependency-path: |
             main/package-lock.json
             develop/package-lock.json
+            b20261130/package-lock.json
       - name: Build main
         working-directory: main
         run: |
@@ -45,11 +51,17 @@ jobs:
         run: |
           npm ci
           npm run build -- --base /develop
+      - name: Build 20261130
+        working-directory: b20261130
+        run: |
+          npm ci
+          npm run build -- --base /20261130
       - name: Combine
         run: |
           mkdir site
           cp -r main/dist/. site/
           cp -r develop/dist site/develop
+          cp -r b20261130/dist site/20261130
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./site
