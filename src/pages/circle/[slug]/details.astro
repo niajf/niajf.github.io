@@ -1,0 +1,17 @@
+---
+import CirclePage from "../../../components/CirclePage.astro";
+import circleList from "../../../data/circle.json";
+import { hasDetailPage } from "../../../utils/circle.js";
+
+// "detail": true の項目がある活動だけ、制作の詳細ページを作る
+export function getStaticPaths() {
+  return circleList.filter(hasDetailPage).map((circle) => ({
+    params: { slug: circle.slug },
+    props: { circle },
+  }));
+}
+
+const { circle } = Astro.props;
+---
+
+<CirclePage circle={circle} view="details" />
